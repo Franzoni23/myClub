@@ -1,0 +1,5 @@
+# Versões das dependências diretas. O pip resolve as dependências transitivas.
+# Para atualizar, troque a versão aqui, rode os testes e gere um release novo.
+PySimpleGUI==6.5
+fpdf2==2.9.0
+Pillow==13.0.0

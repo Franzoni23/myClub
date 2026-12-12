@@ -1,0 +1,33 @@
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.ruff.lint]
+# Erros, avisos, bugs prováveis (flake8-bugbear) e ordem dos imports
+select = ["E", "F", "W", "B", "I"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["myclub", "sistema_geral.py"]
+check_untyped_defs = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+# O PySimpleGUI não traz anotações de tipo.
+module = ["PySimpleGUI", "PySimpleGUI.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+markers = ['janelas: abre janelas de verdade; precisa de tela (no CI, xvfb-run)']
+
+[tool.coverage.run]
+source = ['myclub', 'sistema_geral']
+branch = true
+
+[tool.coverage.report]
+fail_under = 100
+precision = 2
+show_missing = true

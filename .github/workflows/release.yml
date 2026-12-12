@@ -1,0 +1,95 @@
+name: Executável para Windows
+
+# Pull requests conferem o build. Tags v* geram um rascunho de release.
+on:
+  pull_request:
+  push:
+    tags: ['v*']
+
+# Só o job que publica o release pode escrever no repositório.
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/testes.yml
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+      - name: Empacotar em ambiente isolado
+        shell: pwsh
+        run: |
+          python -m venv .venv-build
+          .\.venv-build\Scripts\python.exe -m pip install -r requirements-build.txt
+          $opcoes = @(
+            '--onedir', '--debug', 'noarchive', '--windowed', '--name', 'myClub',
+            '--icon', 'icon.ico', '--add-data', 'icon.ico:.',
+            '--add-data', 'myclub/fontes:myclub/fontes', '--collect-data', 'fpdf',
+            '--copy-metadata', 'PySimpleGUI', '--copy-metadata', 'fpdf2',
+            '--copy-metadata', 'Pillow', '--copy-metadata', 'fonttools',
+            'sistema_geral.py'
+          )
+          .\.venv-build\Scripts\python.exe -m PyInstaller @opcoes
+      # Abre o .exe gerado: monta a janela e grava JSON, backup, planilhas e PDF numa pasta temporária
+      - name: Verificar o executável
+        shell: pwsh
+        run: |
+          $pasta = Join-Path $env:RUNNER_TEMP 'verificacao'
+          $argumentos = @('--verificar', ('"' + $pasta + '"'))
+          $exe = Start-Process dist\myClub\myClub.exe -ArgumentList $argumentos -PassThru
+          if (-not $exe.WaitForExit(180000)) { $exe.Kill(); throw 'O executável não terminou em 3 minutos.' }
+          $resultado = Join-Path $pasta 'verificacao.txt'
+          if (-not (Test-Path $resultado)) { throw 'O executável não gravou verificacao.txt.' }
+          Get-Content $resultado
+          if ($exe.ExitCode -ne 0 -or (Get-Content $resultado -TotalCount 1) -ne 'ok') {
+            throw 'A verificação do executável falhou.'
+          }
+      - name: Empacotar com licenças e gerar SHA-256
+        shell: pwsh
+        run: |
+          Copy-Item -LiteralPath 'LICENSE' -Destination 'dist\myClub\LICENSE'
+          $interna = 'dist\myClub\_internal'
+          foreach ($nome in @('pysimplegui', 'fpdf2', 'pillow', 'fonttools')) {
+            $metadados = @(Get-ChildItem -LiteralPath $interna -Directory -Filter "$nome-*.dist-info")
+            if ($metadados.Count -ne 1) { throw "Metadados ausentes ou duplicados para $nome." }
+            $licencas = Get-ChildItem -LiteralPath $metadados[0].FullName -Filter 'LICENSE*' -Recurse -File
+            if (!$licencas) { throw "Licença ausente para $nome." }
+          }
+          Compress-Archive -Path dist\myClub -DestinationPath dist\myClub-windows.zip
+          $hash = (Get-FileHash dist\myClub-windows.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $destino = Join-Path (Get-Location) 'dist\myClub-windows.zip.sha256'
+          [IO.File]::WriteAllText($destino, "$hash  myClub-windows.zip`n", [Text.Encoding]::ASCII)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: myClub-windows
+          path: |
+            dist/myClub-windows.zip
+            dist/myClub-windows.zip.sha256
+          if-no-files-found: error
+
+  publicar:
+    if: github.ref_type == 'tag'
+    needs: [validar, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: myClub-windows
+      - name: Conferir os arquivos do release
+        run: sha256sum --check myClub-windows.zip.sha256
+      - name: Criar rascunho com a CLI do GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" myClub-windows.zip myClub-windows.zip.sha256 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --draft
